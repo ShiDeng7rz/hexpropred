@@ -1,0 +1,29 @@
+{
+  "dims": {
+    "esm": 1280,
+    "manual": 780,
+    "protein": 960
+  },
+  "ph_cols": [
+    "pH=5",
+    "pH=6",
+    "pH=7",
+    "pH=8",
+    "pH=9"
+  ],
+  "args": {
+    "data_path": "AI训练-多肽序列.xlsx",
+    "feature_xlsx": "feature.xlsx",
+    "n_classes": 5,
+    "pooling_strategy": "mean",
+    "batch_size": 16,
+    "epochs": 100,
+    "lr": 0.001,
+    "patience": 15,
+    "out_dir": "output",
+    "test_size": 0.1,
+    "val_size": 0.1,
+    "seed": 42,
+    "device": "cpu"
+  }
+}
