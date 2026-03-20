@@ -1,8 +1,10 @@
 {
+  "task": "conditional_binary",
+  "model_type": "deep",
   "dims": {
     "esm": 1280,
-    "manual": 780,
-    "protein": 960
+    "manual": 78,
+    "ph": 26
   },
   "ph_cols": [
     "pH=5",
@@ -11,10 +13,168 @@
     "pH=8",
     "pH=9"
   ],
+  "ph_values": [
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0
+  ],
+  "ph_normalization": {
+    "center": 7.0,
+    "scale": 2.0
+  },
+  "threshold": 0.7939698492462312,
+  "model_selection_metric": "auprc",
+  "threshold_metric": "precision",
+  "min_pred_pos": 8,
+  "min_pred_pos_rate": 0.08,
+  "split_sizes": {
+    "train_sequences": 160,
+    "val_sequences": 20,
+    "test_sequences": 20,
+    "train_samples": 800,
+    "val_samples": 100,
+    "test_samples": 100
+  },
+  "val_threshold_sweep": [
+    {
+      "threshold": 0.3,
+      "precision": 0.38461538461538464,
+      "recall": 0.5263157894736842,
+      "f1": 0.4444444444444444,
+      "mcc": 0.29405507088638816,
+      "auroc": 0.8076673164392463,
+      "auprc": 0.5720176932699619,
+      "positive_rate_pred": 0.26,
+      "positive_count_pred": 26
+    },
+    {
+      "threshold": 0.4,
+      "precision": 0.38095238095238093,
+      "recall": 0.42105263157894735,
+      "f1": 0.4,
+      "mcc": 0.25095847677570404,
+      "auroc": 0.8076673164392463,
+      "auprc": 0.5720176932699619,
+      "positive_rate_pred": 0.21,
+      "positive_count_pred": 21
+    },
+    {
+      "threshold": 0.5,
+      "precision": 0.4,
+      "recall": 0.42105263157894735,
+      "f1": 0.41025641025641024,
+      "mcc": 0.26765168951565543,
+      "auroc": 0.8076673164392463,
+      "auprc": 0.5720176932699619,
+      "positive_rate_pred": 0.2,
+      "positive_count_pred": 20
+    },
+    {
+      "threshold": 0.6,
+      "precision": 0.5,
+      "recall": 0.42105263157894735,
+      "f1": 0.45714285714285713,
+      "mcc": 0.3448758089772117,
+      "auroc": 0.8076673164392463,
+      "auprc": 0.5720176932699619,
+      "positive_rate_pred": 0.16,
+      "positive_count_pred": 16
+    },
+    {
+      "threshold": 0.7,
+      "precision": 0.5,
+      "recall": 0.3157894736842105,
+      "f1": 0.3870967741935484,
+      "mcc": 0.291804288941201,
+      "auroc": 0.8076673164392463,
+      "auprc": 0.5720176932699619,
+      "positive_rate_pred": 0.12,
+      "positive_count_pred": 12
+    },
+    {
+      "threshold": 0.7939698492462312,
+      "precision": 0.75,
+      "recall": 0.3157894736842105,
+      "f1": 0.4444444444444444,
+      "mcc": 0.4209396124837483,
+      "auroc": 0.8076673164392463,
+      "auprc": 0.5720176932699619,
+      "positive_rate_pred": 0.08,
+      "positive_count_pred": 8
+    }
+  ],
+  "test_threshold_sweep": [
+    {
+      "threshold": 0.3,
+      "precision": 0.34375,
+      "recall": 0.5789473684210527,
+      "f1": 0.43137254901960786,
+      "mcc": 0.26885390408291654,
+      "auroc": 0.6998050682261208,
+      "auprc": 0.4660467281526691,
+      "positive_rate_pred": 0.32,
+      "positive_count_pred": 32
+    },
+    {
+      "threshold": 0.4,
+      "precision": 0.375,
+      "recall": 0.47368421052631576,
+      "f1": 0.4186046511627907,
+      "mcc": 0.26500327626601633,
+      "auroc": 0.6998050682261208,
+      "auprc": 0.4660467281526691,
+      "positive_rate_pred": 0.24,
+      "positive_count_pred": 24
+    },
+    {
+      "threshold": 0.5,
+      "precision": 0.4117647058823529,
+      "recall": 0.3684210526315789,
+      "f1": 0.3888888888888889,
+      "mcc": 0.2558341603903827,
+      "auroc": 0.6998050682261208,
+      "auprc": 0.4660467281526691,
+      "positive_rate_pred": 0.17,
+      "positive_count_pred": 17
+    },
+    {
+      "threshold": 0.6,
+      "precision": 0.46153846153846156,
+      "recall": 0.3157894736842105,
+      "f1": 0.375,
+      "mcc": 0.26756179016639686,
+      "auroc": 0.6998050682261208,
+      "auprc": 0.4660467281526691,
+      "positive_rate_pred": 0.13,
+      "positive_count_pred": 13
+    },
+    {
+      "threshold": 0.7,
+      "precision": 0.4166666666666667,
+      "recall": 0.2631578947368421,
+      "f1": 0.3225806451612903,
+      "mcc": 0.21336227578496414,
+      "auroc": 0.6998050682261208,
+      "auprc": 0.4660467281526691,
+      "positive_rate_pred": 0.12,
+      "positive_count_pred": 12
+    },
+    {
+      "threshold": 0.7939698492462312,
+      "precision": 0.6666666666666666,
+      "recall": 0.21052631578947367,
+      "f1": 0.32,
+      "mcc": 0.30697794270314416,
+      "auroc": 0.6998050682261208,
+      "auprc": 0.4660467281526691,
+      "positive_rate_pred": 0.06,
+      "positive_count_pred": 6
+    }
+  ],
   "args": {
     "data_path": "AI训练-多肽序列.xlsx",
-    "feature_xlsx": "feature.xlsx",
-    "n_classes": 5,
     "pooling_strategy": "mean",
     "batch_size": 16,
     "epochs": 100,
@@ -24,6 +184,12 @@
     "test_size": 0.1,
     "val_size": 0.1,
     "seed": 42,
+    "train_model": "deep",
+    "model_selection_metric": "auprc",
+    "threshold_metric": "precision",
+    "threshold_steps": 200,
+    "min_pred_pos": 8,
+    "min_pred_pos_rate": 0.08,
     "device": "cpu"
   }
 }

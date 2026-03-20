@@ -1,22 +1,43 @@
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import StratifiedShuffleSplit
+from sklearn.model_selection import KFold, StratifiedKFold, StratifiedShuffleSplit
 
 try:
     from iterstrat.ml_stratifiers import MultilabelStratifiedShuffleSplit
+    from iterstrat.ml_stratifiers import MultilabelStratifiedKFold
 except ImportError:
     MultilabelStratifiedShuffleSplit = None
+    MultilabelStratifiedKFold = None
 
 PH_COLUMNS = ['pH=5', 'pH=6', 'pH=7', 'pH=8', 'pH=9']
 PH_VALUES = np.array([5, 6, 7, 8, 9], dtype=np.float32)
 
 
+def _normalize_experiment_columns(df):
+    df = df.copy()
+    rename_map = {}
+    if 'Sequence' in df.columns and '序列' not in df.columns:
+        rename_map['Sequence'] = '序列'
+    for raw, canon in zip(['pH5', 'pH6', 'pH7', 'pH8', 'pH9'], PH_COLUMNS):
+        if raw in df.columns and canon not in df.columns:
+            rename_map[raw] = canon
+    if rename_map:
+        df = df.rename(columns=rename_map)
+    return df
+
+
 def _read_experiment_frame(data_path, seq_col='序列'):
-    df0 = pd.read_excel(data_path, header=1)
-    df1 = df0.iloc[:, :7]
-    df2 = df0.iloc[:, 9:16]
-    df2.columns = df2.columns.str.replace(r'\.\d+$', '', regex=True)
-    df = pd.concat([df1, df2], axis=0, ignore_index=True)
+    xf = pd.ExcelFile(data_path)
+    if 'Seq-250' in xf.sheet_names:
+        df = pd.read_excel(data_path, sheet_name='Seq-250', header=1)
+    else:
+        df0 = pd.read_excel(data_path, header=1)
+        df1 = df0.iloc[:, :7]
+        df2 = df0.iloc[:, 9:16]
+        df2.columns = df2.columns.str.replace(r'\.\d+$', '', regex=True)
+        df = pd.concat([df1, df2], axis=0, ignore_index=True)
+
+    df = _normalize_experiment_columns(df)
 
     for c in PH_COLUMNS:
         if c not in df.columns:
@@ -173,3 +194,98 @@ def label_split(y, test_size=0.1, val_size=0.1, random_state=42):
     val_idx = trainval_idx[val_rel]
 
     return train_idx, val_idx, test_idx
+
+
+def _fallback_stratify_target(y_np):
+    y_np = np.asarray(y_np, dtype=np.int32)
+    if y_np.ndim == 1:
+        return y_np
+    return y_np.sum(axis=1).astype(np.int32)
+
+
+def split_multilabel_holdout(y, test_size=0.2, random_state=42):
+    y_np = np.asarray(y, dtype=np.int32)
+    idx = np.arange(len(y_np))
+
+    if MultilabelStratifiedShuffleSplit is not None:
+        splitter = MultilabelStratifiedShuffleSplit(n_splits=1, test_size=test_size, random_state=random_state)
+        train_idx, test_idx = next(splitter.split(idx, y_np))
+        return np.asarray(train_idx, dtype=np.int64), np.asarray(test_idx, dtype=np.int64)
+
+    stratify_target = _fallback_stratify_target(y_np)
+    unique, counts = np.unique(stratify_target, return_counts=True)
+    if len(unique) < 2 or counts.min() < 2:
+        rng = np.random.default_rng(random_state)
+        shuffled = rng.permutation(idx)
+        n_test = max(1, int(round(len(shuffled) * test_size)))
+        test_idx = shuffled[:n_test]
+        train_idx = shuffled[n_test:]
+        return train_idx, test_idx
+
+    sss = StratifiedShuffleSplit(n_splits=1, test_size=test_size, random_state=random_state)
+    train_rel, test_rel = next(sss.split(idx, stratify_target))
+    return idx[train_rel], idx[test_rel]
+
+
+def split_multilabel_train_val(y, val_size=0.2, random_state=42):
+    y_np = np.asarray(y, dtype=np.int32)
+    idx = np.arange(len(y_np))
+
+    if MultilabelStratifiedShuffleSplit is not None:
+        splitter = MultilabelStratifiedShuffleSplit(n_splits=1, test_size=val_size, random_state=random_state)
+        train_idx, val_idx = next(splitter.split(idx, y_np))
+        return np.asarray(train_idx, dtype=np.int64), np.asarray(val_idx, dtype=np.int64)
+
+    stratify_target = _fallback_stratify_target(y_np)
+    unique, counts = np.unique(stratify_target, return_counts=True)
+    if len(unique) < 2 or counts.min() < 2:
+        rng = np.random.default_rng(random_state)
+        shuffled = rng.permutation(idx)
+        n_val = max(1, int(round(len(shuffled) * val_size)))
+        val_idx = shuffled[:n_val]
+        train_idx = shuffled[n_val:]
+        return train_idx, val_idx
+
+    sss = StratifiedShuffleSplit(n_splits=1, test_size=val_size, random_state=random_state)
+    train_rel, val_rel = next(sss.split(idx, stratify_target))
+    return idx[train_rel], idx[val_rel]
+
+
+def make_holdout_cv_splits(y, holdout_size=0.2, n_splits=5, random_state=42):
+    y_np = np.asarray(y, dtype=np.int32)
+    trainval_idx, test_idx = split_multilabel_holdout(y_np, test_size=holdout_size, random_state=random_state)
+    trainval_idx = np.asarray(trainval_idx, dtype=np.int64)
+    test_idx = np.asarray(test_idx, dtype=np.int64)
+
+    y_trainval = y_np[trainval_idx]
+    folds = []
+    if MultilabelStratifiedKFold is not None:
+        splitter = MultilabelStratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+        for train_rel, val_rel in splitter.split(trainval_idx, y_trainval):
+            folds.append({
+                'train_idx': trainval_idx[train_rel].astype(np.int64).tolist(),
+                'val_idx': trainval_idx[val_rel].astype(np.int64).tolist(),
+            })
+    else:
+        stratify_target = _fallback_stratify_target(y_trainval)
+        unique, counts = np.unique(stratify_target, return_counts=True)
+        if len(unique) < n_splits or counts.min() < n_splits:
+            splitter = KFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+            split_iter = splitter.split(trainval_idx)
+        else:
+            splitter = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=random_state)
+            split_iter = splitter.split(trainval_idx, stratify_target)
+        for train_rel, val_rel in split_iter:
+            folds.append({
+                'train_idx': trainval_idx[train_rel].astype(np.int64).tolist(),
+                'val_idx': trainval_idx[val_rel].astype(np.int64).tolist(),
+            })
+
+    return {
+        'holdout_size': float(holdout_size),
+        'n_splits': int(n_splits),
+        'random_state': int(random_state),
+        'trainval_idx': trainval_idx.astype(np.int64).tolist(),
+        'test_idx': test_idx.astype(np.int64).tolist(),
+        'folds': folds,
+    }

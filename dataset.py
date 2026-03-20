@@ -45,20 +45,25 @@ class MultiGroupDataset(Dataset):
 
 
 class ConditionalGelDataset(Dataset):
-    def __init__(self, esm_features, manual_features, ph_features, ph_values, labels):
+    def __init__(self, esm_features, manual_features, ph_features, ph_values, labels, md_features=None):
         self.esm_features = torch.tensor(esm_features, dtype=torch.float32)
         self.manual_features = torch.tensor(manual_features, dtype=torch.float32)
         self.ph_features = torch.tensor(ph_features, dtype=torch.float32)
         self.ph_values = torch.tensor(ph_values, dtype=torch.float32).reshape(-1, 1)
         self.labels = torch.tensor(labels, dtype=torch.float32).reshape(-1, 1)
+        self.md_features = None if md_features is None else torch.tensor(md_features, dtype=torch.float32)
 
         n = self.labels.shape[0]
-        for name, value in {
+        check_items = {
             'esm_features': self.esm_features,
             'manual_features': self.manual_features,
             'ph_features': self.ph_features,
             'ph_values': self.ph_values,
-        }.items():
+        }
+        if self.md_features is not None:
+            check_items['md_features'] = self.md_features
+
+        for name, value in check_items.items():
             if value.shape[0] != n:
                 raise ValueError(f"{name} 样本数与 labels 不一致。")
 
@@ -72,4 +77,6 @@ class ConditionalGelDataset(Dataset):
             'ph_feats': self.ph_features[i],
             'ph_value': self.ph_values[i],
         }
+        if self.md_features is not None:
+            x['md'] = self.md_features[i]
         return x, self.labels[i]

@@ -12,10 +12,21 @@ from sklearn.metrics import (
 )
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
-device = 'cpu'
+
+def _resolve_device(device):
+    if device is None:
+        return torch.device('cpu')
+    return torch.device(device)
 
 
-def compute_pos_weight_from_labels(labels):
+def _infer_model_device(model):
+    try:
+        return next(model.parameters()).device
+    except StopIteration:
+        return torch.device('cpu')
+
+
+def compute_pos_weight_from_labels(labels, device='cpu'):
     lab = np.asarray(labels, dtype=np.float32)
     if lab.ndim == 1:
         lab = lab.reshape(-1, 1)
@@ -25,10 +36,10 @@ def compute_pos_weight_from_labels(labels):
     pos_weight = []
     for p, n in zip(pos.tolist(), neg.tolist()):
         pos_weight.append(float(n / (p + 1e-9)))
-    return torch.tensor(pos_weight, dtype=torch.float32, device=device)
+    return torch.tensor(pos_weight, dtype=torch.float32, device=_resolve_device(device))
 
 
-def _move_batch_to_device(batch_x):
+def _move_batch_to_device(batch_x, device):
     for key in batch_x:
         batch_x[key] = batch_x[key].to(device)
     return batch_x
@@ -46,12 +57,13 @@ def _forward_model(model, batch_x):
     return model(batch_x['esm'], batch_x['manual'], batch_x['protein'])
 
 
-def eval_logits(model, loader):
+def eval_logits(model, loader, device=None):
+    device = _resolve_device(device) if device is not None else _infer_model_device(model)
     model.eval()
     all_probs, all_true = [], []
     with torch.no_grad():
         for batch_x, batch_y in loader:
-            batch_x = _move_batch_to_device(batch_x)
+            batch_x = _move_batch_to_device(batch_x, device)
             logits = _forward_model(model, batch_x)
             probs = torch.sigmoid(logits).detach().cpu().numpy()
             all_probs.append(probs)
@@ -102,6 +114,13 @@ def compute_binary_metrics(probs, true, threshold=0.5, ph_values=None):
     probs = np.asarray(probs, dtype=np.float32).reshape(-1)
     true = np.asarray(true, dtype=np.int32).reshape(-1)
     preds = (probs >= float(threshold)).astype(np.int32)
+    return compute_binary_metrics_from_preds(probs, true, preds, ph_values=ph_values)
+
+
+def compute_binary_metrics_from_preds(probs, true, preds, ph_values=None):
+    probs = np.asarray(probs, dtype=np.float32).reshape(-1)
+    true = np.asarray(true, dtype=np.int32).reshape(-1)
+    preds = np.asarray(preds, dtype=np.int32).reshape(-1)
 
     out = {
         'precision': precision_score(true, preds, zero_division=0),
@@ -111,6 +130,8 @@ def compute_binary_metrics(probs, true, threshold=0.5, ph_values=None):
         'mcc': float(matthews_corrcoef(true, preds)) if len(np.unique(true)) > 1 else float('nan'),
         'positive_rate_true': float(true.mean()) if true.size else float('nan'),
         'positive_rate_pred': float(preds.mean()) if preds.size else float('nan'),
+        'positive_count_true': int(true.sum()) if true.size else 0,
+        'positive_count_pred': int(preds.sum()) if preds.size else 0,
     }
     try:
         out['auroc'] = roc_auc_score(true, probs)
@@ -149,16 +170,208 @@ def compute_binary_metrics(probs, true, threshold=0.5, ph_values=None):
     return out
 
 
-def train_model(model, train_loader, val_loader, num_epochs=100, lr=1e-3, patience=7, labels=None, ph_values=None):
+def compute_topk_binary_metrics(probs, true, k=5, ph_values=None):
+    probs = np.asarray(probs, dtype=np.float32).reshape(-1)
+    true = np.asarray(true, dtype=np.int32).reshape(-1)
+    n = int(probs.size)
+    k = int(max(0, min(int(k), n)))
+
+    preds = np.zeros(n, dtype=np.int32)
+    cutoff = float('nan')
+    if k > 0:
+        order = np.argsort(-probs, kind='mergesort')
+        chosen = order[:k]
+        preds[chosen] = 1
+        cutoff = float(probs[chosen[-1]])
+
+    out = compute_binary_metrics_from_preds(probs, true, preds, ph_values=ph_values)
+    out['topk'] = k
+    out['score_cutoff'] = cutoff
+    return out
+
+
+def _safe_metric_value(value, default=float('-inf')):
+    if value is None:
+        return float(default)
+    try:
+        if np.isnan(value):
+            return float(default)
+    except TypeError:
+        pass
+    return float(value)
+
+
+def resolve_min_positive_predictions(num_samples, min_pos=1, min_pos_rate=0.0):
+    num_samples = int(num_samples)
+    min_pos = max(int(min_pos), 0)
+    min_from_rate = int(np.ceil(float(min_pos_rate) * max(num_samples, 0)))
+    return max(min_pos, min_from_rate)
+
+
+def build_binary_selection_key(metrics, metric='mcc', threshold=None):
+    metric = str(metric).lower()
+    precision = _safe_metric_value(metrics.get('precision'))
+    recall = _safe_metric_value(metrics.get('recall'))
+    f1 = _safe_metric_value(metrics.get('f1'))
+    mcc = _safe_metric_value(metrics.get('mcc'))
+    pred_count = _safe_metric_value(metrics.get('positive_count_pred'), default=float('inf'))
+    threshold_value = _safe_metric_value(threshold, default=0.0)
+
+    if metric == 'precision':
+        return (precision, recall, mcc, f1, -pred_count, threshold_value)
+    if metric == 'recall':
+        return (recall, precision, mcc, f1, -pred_count, threshold_value)
+    if metric == 'f1':
+        return (f1, precision, recall, mcc, -pred_count, threshold_value)
+    if metric == 'mcc':
+        return (mcc, precision, recall, f1, -pred_count, threshold_value)
+    raise ValueError(f"Unsupported threshold metric: {metric}")
+
+
+def build_ranking_selection_key(metrics, metric='auprc'):
+    metric = str(metric).lower()
+    auprc = _safe_metric_value(metrics.get('auprc'))
+    auroc = _safe_metric_value(metrics.get('auroc'))
+    precision = _safe_metric_value(metrics.get('precision'))
+    recall = _safe_metric_value(metrics.get('recall'))
+    mcc = _safe_metric_value(metrics.get('mcc'))
+
+    if metric == 'auprc':
+        return (auprc, precision, mcc, recall, auroc)
+    if metric == 'auroc':
+        return (auroc, precision, mcc, recall, auprc)
+    raise ValueError(f"Unsupported ranking metric: {metric}")
+
+
+def build_threshold_sweep(probs, true, thresholds, ph_values=None):
+    sweep = []
+    for threshold in thresholds:
+        metrics = compute_binary_metrics(probs, true, threshold=float(threshold), ph_values=ph_values)
+        sweep.append({
+            'threshold': float(threshold),
+            'precision': float(metrics.get('precision', float('nan'))),
+            'recall': float(metrics.get('recall', float('nan'))),
+            'f1': float(metrics.get('f1', float('nan'))),
+            'mcc': float(metrics.get('mcc', float('nan'))),
+            'auroc': float(metrics.get('auroc', float('nan'))),
+            'auprc': float(metrics.get('auprc', float('nan'))),
+            'positive_rate_pred': float(metrics.get('positive_rate_pred', float('nan'))),
+            'positive_count_pred': int(metrics.get('positive_count_pred', 0)),
+        })
+    return sweep
+
+
+def build_topk_sweep(probs, true, ks, ph_values=None):
+    sweep = []
+    probs = np.asarray(probs, dtype=np.float32).reshape(-1)
+    n = int(probs.size)
+    clean_ks = []
+    for k in ks:
+        k_int = int(k)
+        if k_int <= 0:
+            continue
+        clean_ks.append(min(k_int, n))
+
+    for k in sorted(set(clean_ks)):
+        metrics = compute_topk_binary_metrics(probs, true, k=k, ph_values=ph_values)
+        sweep.append({
+            'topk': int(k),
+            'score_cutoff': float(metrics.get('score_cutoff', float('nan'))),
+            'precision': float(metrics.get('precision', float('nan'))),
+            'recall': float(metrics.get('recall', float('nan'))),
+            'f1': float(metrics.get('f1', float('nan'))),
+            'mcc': float(metrics.get('mcc', float('nan'))),
+            'auroc': float(metrics.get('auroc', float('nan'))),
+            'auprc': float(metrics.get('auprc', float('nan'))),
+            'positive_rate_pred': float(metrics.get('positive_rate_pred', float('nan'))),
+            'positive_count_pred': int(metrics.get('positive_count_pred', 0)),
+        })
+    return sweep
+
+
+def select_binary_operating_point(
+    probs,
+    y,
+    metric='mcc',
+    num_steps=200,
+    min_pos=1,
+    min_pos_rate=0.0,
+    ph_values=None,
+):
+    probs = np.asarray(probs, dtype=np.float32).reshape(-1, 1)
+    y = np.asarray(y, dtype=np.int32).reshape(-1, 1)
+
+    required_min_pos = resolve_min_positive_predictions(
+        num_samples=probs.shape[0],
+        min_pos=min_pos,
+        min_pos_rate=min_pos_rate,
+    )
+    thresholds = np.linspace(0, 1, num_steps)
+
+    best = None
+    for threshold in thresholds:
+        metrics = compute_binary_metrics(probs, y, threshold=float(threshold), ph_values=ph_values)
+        if int(metrics.get('positive_count_pred', 0)) < required_min_pos:
+            continue
+
+        key = build_binary_selection_key(metrics, metric=metric, threshold=float(threshold))
+        if best is None or key > best['key']:
+            best = {
+                'threshold': float(threshold),
+                'metrics': metrics,
+                'key': key,
+                'required_min_pos': required_min_pos,
+            }
+
+    if best is None:
+        fallback_threshold = 0.5
+        fallback_metrics = compute_binary_metrics(probs, y, threshold=fallback_threshold, ph_values=ph_values)
+        return {
+            'threshold': fallback_threshold,
+            'metrics': fallback_metrics,
+            'key': build_binary_selection_key(fallback_metrics, metric=metric, threshold=fallback_threshold),
+            'required_min_pos': required_min_pos,
+        }
+    return best
+
+
+def select_topk_operating_point(probs, y, k=5, ph_values=None):
+    metrics = compute_topk_binary_metrics(probs, y, k=k, ph_values=ph_values)
+    return {
+        'topk': int(metrics.get('topk', k)),
+        'score_cutoff': float(metrics.get('score_cutoff', float('nan'))),
+        'metrics': metrics,
+    }
+
+
+def train_model(
+    model,
+    train_loader,
+    val_loader,
+    num_epochs=100,
+    lr=1e-3,
+    patience=7,
+    labels=None,
+    ph_values=None,
+    selection_metric='mcc',
+    operating_metric='precision',
+    operating_mode='threshold',
+    shortlist_k=5,
+    threshold_steps=200,
+    min_pred_pos=1,
+    min_pred_pos_rate=0.0,
+    device=None,
+):
     if labels is None:
         raise ValueError("train_model 需要传入 labels 以计算 pos_weight")
 
-    pos_weight = compute_pos_weight_from_labels(labels)
+    device = _resolve_device(device) if device is not None else _infer_model_device(model)
+    pos_weight = compute_pos_weight_from_labels(labels, device=device)
     criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = CosineAnnealingLR(optimizer, T_max=max(num_epochs, 1))
 
-    best_score = -np.inf
+    best_score = None
     best_weights = None
     patience_counter = 0
 
@@ -168,7 +381,7 @@ def train_model(model, train_loader, val_loader, num_epochs=100, lr=1e-3, patien
         total_samples = 0
 
         for batch_x, batch_y in train_loader:
-            batch_x = _move_batch_to_device(batch_x)
+            batch_x = _move_batch_to_device(batch_x, device)
             batch_y = batch_y.to(device).float()
 
             optimizer.zero_grad()
@@ -182,20 +395,67 @@ def train_model(model, train_loader, val_loader, num_epochs=100, lr=1e-3, patien
 
         scheduler.step()
         avg_loss = total_loss / total_samples if total_samples > 0 else 0.0
-        val_probs, val_true = eval_logits(model, val_loader)
+        val_probs, val_true = eval_logits(model, val_loader, device=device)
 
         if val_true.shape[1] == 1:
-            metrics = compute_binary_metrics(val_probs, val_true, threshold=0.5, ph_values=ph_values)
-            score = metrics.get('mcc', float('-inf'))
-            score_name = 'val_mcc@0.5'
+            if operating_mode == 'topk':
+                operating_point = select_topk_operating_point(
+                    val_probs,
+                    val_true,
+                    k=shortlist_k,
+                    ph_values=ph_values,
+                )
+            else:
+                operating_point = select_binary_operating_point(
+                    val_probs,
+                    val_true,
+                    metric=operating_metric,
+                    num_steps=threshold_steps,
+                    min_pos=min_pred_pos,
+                    min_pos_rate=min_pred_pos_rate,
+                    ph_values=ph_values,
+                )
+            metrics = operating_point['metrics']
+            threshold = float(
+                operating_point.get('threshold', operating_point.get('score_cutoff', float('nan')))
+            )
+            selection_metric_lower = str(selection_metric).lower()
+            if selection_metric_lower in {'precision', 'recall', 'f1', 'mcc'}:
+                if operating_mode == 'topk':
+                    score = build_binary_selection_key(metrics, metric=selection_metric_lower, threshold=threshold)
+                    score_name = f"val_top{int(shortlist_k)}_{selection_metric_lower}"
+                else:
+                    score = operating_point['key']
+                    score_name = f"val_{selection_metric_lower}@bestT"
+                score_value = _safe_metric_value(metrics.get(selection_metric_lower))
+            elif selection_metric_lower in {'auprc', 'auroc'}:
+                score = build_ranking_selection_key(metrics, metric=selection_metric_lower)
+                score_name = f"val_{selection_metric_lower}"
+                score_value = _safe_metric_value(metrics.get(selection_metric_lower))
+            else:
+                raise ValueError(f"Unsupported model selection metric: {selection_metric}")
+
+            if operating_mode == 'topk':
+                print(
+                    f"Epoch {epoch:03d} | train_loss {avg_loss:.4f} | {score_name} "
+                    f"{score_value:.4f} | top{int(shortlist_k)}_precision "
+                    f"{_safe_metric_value(metrics.get('precision')):.4f} | "
+                    f"cutoff {threshold:.4f} | pred_pos {int(metrics.get('positive_count_pred', 0))}"
+                )
+            else:
+                print(
+                    f"Epoch {epoch:03d} | train_loss {avg_loss:.4f} | {score_name} "
+                    f"{score_value:.4f} | op_{operating_metric}@bestT "
+                    f"{_safe_metric_value(metrics.get(operating_metric)):.4f} | "
+                    f"threshold {threshold:.4f} | pred_pos {int(metrics.get('positive_count_pred', 0))}"
+                )
         else:
             metrics = compute_metrics(val_probs, val_true, thresholds=np.array([0.5], dtype=np.float32))
             score = metrics.get('macro_prec', float('-inf'))
             score_name = 'val_macroPrec@0.5'
+            print(f"Epoch {epoch:03d} | train_loss {avg_loss:.4f} | {score_name} {score:.4f}")
 
-        print(f"Epoch {epoch:03d} | train_loss {avg_loss:.4f} | {score_name} {score:.4f}")
-
-        if score > best_score:
+        if best_score is None or score > best_score:
             best_score = score
             best_weights = copy.deepcopy(model.state_dict())
             patience_counter = 0
@@ -235,3 +495,15 @@ def find_best_thresholds(probs, y, num_steps=200, min_pos=1):
                 best_t = t
         best_thresholds[i] = best_t
     return best_thresholds
+
+
+def find_best_binary_threshold(probs, y, metric='mcc', num_steps=200, min_pos=1, min_pos_rate=0.0):
+    operating_point = select_binary_operating_point(
+        probs,
+        y,
+        metric=metric,
+        num_steps=num_steps,
+        min_pos=min_pos,
+        min_pos_rate=min_pos_rate,
+    )
+    return float(operating_point['threshold'])

@@ -9,10 +9,11 @@ import torch
 from torch.utils.data import DataLoader
 
 from dataset import ConditionalGelDataset
-from esm_embed import get_esm_embeddings
-from features import build_ph_feature_matrix, compute_manual_features
+from features import build_ph_feature_matrix
+from md_pretrain import build_md_prior_from_groups, load_md_prior_bundle
 from models import ConditionalPeptideGelModel
-from utils import load_pickle
+from sequence_features import get_sequence_features
+from utils import load_pickle, resolve_torch_device
 
 
 def normalize_ph_values(ph_values, meta):
@@ -23,10 +24,23 @@ def normalize_ph_values(ph_values, meta):
     return ((ph_values - center) / scale).astype(np.float32)
 
 
-def build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size):
+def build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size, device):
     pooling_strategy = meta.get('args', {}).get('pooling_strategy', 'mean')
-    esm_raw = get_esm_embeddings(sequences, pooling_strategy=pooling_strategy, batch_size=batch_size)
-    manual_raw = compute_manual_features(sequences)
+    base_features = get_sequence_features(
+        sequences,
+        pooling_strategy=pooling_strategy,
+        batch_size=batch_size,
+        device=device,
+    )
+    md_bundle = None
+    if meta.get('uses_md_prior'):
+        md_bundle = load_md_prior_bundle(meta.get('md_prior_dir', ''), device=device)
+        base_features['md_prior'] = build_md_prior_from_groups(
+            {'esm': base_features['esm'], 'manual': base_features['manual']},
+            bundle=md_bundle,
+            batch_size=batch_size,
+            device=device,
+        )
 
     num_sequences = len(sequences)
     num_ph = len(ph_values)
@@ -35,10 +49,12 @@ def build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size):
     sample_ph = np.tile(np.asarray(ph_values, dtype=np.float32), num_sequences)
 
     groups_raw = {
-        'esm': esm_raw[seq_indices],
-        'manual': manual_raw[seq_indices],
+        'esm': base_features['esm'][seq_indices],
+        'manual': base_features['manual'][seq_indices],
         'ph': build_ph_feature_matrix(sample_sequences, sample_ph),
     }
+    if 'md_prior' in base_features:
+        groups_raw['md'] = base_features['md_prior'][seq_indices]
     groups = scaler.transform_groups(groups_raw)
 
     return ConditionalGelDataset(
@@ -47,10 +63,12 @@ def build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size):
         ph_features=groups['ph'],
         ph_values=normalize_ph_values(sample_ph, meta),
         labels=np.zeros((len(sample_ph), 1), dtype=np.float32),
+        md_features=groups.get('md'),
     )
 
 
 def main(args):
+    print("Using device:", args.device)
     with open(os.path.join(args.out_dir, 'meta.json'), 'r', encoding='utf-8') as f:
         meta = json.load(f)
 
@@ -66,7 +84,7 @@ def main(args):
     sequences = [''.join(random.choice(amino_acids) for _ in range(seq_length)) for _ in range(args.num_sequences)]
     ph_values = meta.get('ph_values', [5, 6, 7, 8, 9])
 
-    ds = build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size=args.batch_size)
+    ds = build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size=args.batch_size, device=args.device)
     loader = DataLoader(ds, batch_size=args.batch_size, shuffle=False)
 
     if meta.get('model_type', 'deep') == 'deep':
@@ -76,6 +94,7 @@ def main(args):
             d_esm=dims['esm'],
             d_manual=dims['manual'],
             d_ph=dims['ph'],
+            d_md=dims.get('md', 0),
         ).to(args.device)
         model.load_state_dict(state)
         model.eval()
@@ -85,7 +104,13 @@ def main(args):
             for batch_x, _ in loader:
                 for key in batch_x:
                     batch_x[key] = batch_x[key].to(args.device)
-                logits = model(batch_x['esm'], batch_x['manual'], batch_x['ph_feats'], batch_x['ph_value'])
+                logits = model(
+                    batch_x['esm'],
+                    batch_x['manual'],
+                    batch_x['ph_feats'],
+                    batch_x['ph_value'],
+                    batch_x.get('md'),
+                )
                 rows.append(torch.sigmoid(logits).cpu().numpy())
         probs = np.vstack(rows).reshape(len(sequences), len(ph_values))
     else:
@@ -94,6 +119,7 @@ def main(args):
             ds.esm_features.numpy(),
             ds.manual_features.numpy(),
             ds.ph_features.numpy(),
+            ds.md_features.numpy() if ds.md_features is not None else np.zeros((len(ds), 0), dtype=np.float32),
         ])
         probs = model.predict_proba(X)[:, 1].reshape(len(sequences), len(ph_values))
 
@@ -126,6 +152,7 @@ if __name__ == '__main__':
     parser.add_argument('--seq_length', type=int, default=6)
     parser.add_argument('--prob_threshold', type=float, default=0.8)
     parser.add_argument('--inference_csv', default='conditional_predictions.csv')
+    parser.add_argument('--device', default='auto')
     args = parser.parse_args()
-    args.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    args.device = resolve_torch_device(args.device)
     main(args)
