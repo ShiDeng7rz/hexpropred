@@ -239,6 +239,7 @@ def main(args):
             operating_metric=args.threshold_metric,
             operating_mode=args.operating_mode,
             shortlist_k=args.shortlist_k,
+            fixed_threshold=args.fixed_threshold if args.fixed_threshold is not None else None,
             threshold_steps=args.threshold_steps,
             min_pred_pos=args.min_pred_pos,
             min_pred_pos_rate=args.min_pred_pos_rate,
@@ -255,16 +256,28 @@ def main(args):
             )
             threshold = float(val_operating_point['score_cutoff'])
         else:
-            val_operating_point = select_binary_operating_point(
-                val_probs,
-                val_true,
-                metric=args.threshold_metric,
-                num_steps=args.threshold_steps,
-                min_pos=args.min_pred_pos,
-                min_pos_rate=args.min_pred_pos_rate,
-                ph_values=val_samples['ph_values'],
-            )
-            threshold = float(val_operating_point['threshold'])
+            if args.fixed_threshold is not None:
+                threshold = float(args.fixed_threshold)
+                val_operating_point = {
+                    'threshold': threshold,
+                    'metrics': compute_binary_metrics(
+                        val_probs,
+                        val_true,
+                        threshold=threshold,
+                        ph_values=val_samples['ph_values'],
+                    ),
+                }
+            else:
+                val_operating_point = select_binary_operating_point(
+                    val_probs,
+                    val_true,
+                    metric=args.threshold_metric,
+                    num_steps=args.threshold_steps,
+                    min_pos=args.min_pred_pos,
+                    min_pos_rate=args.min_pred_pos_rate,
+                    ph_values=val_samples['ph_values'],
+                )
+                threshold = float(val_operating_point['threshold'])
 
         test_probs, test_true = eval_logits(model, test_loader, device=args.device)
         val_sweep_thresholds = sorted({0.3, 0.4, 0.5, 0.6, 0.7, threshold})
@@ -334,16 +347,28 @@ def main(args):
             )
             threshold = float(val_operating_point['score_cutoff'])
         else:
-            val_operating_point = select_binary_operating_point(
-                val_probs,
-                y_val.reshape(-1, 1),
-                metric=args.threshold_metric,
-                num_steps=args.threshold_steps,
-                min_pos=args.min_pred_pos,
-                min_pos_rate=args.min_pred_pos_rate,
-                ph_values=val_samples['ph_values'],
-            )
-            threshold = float(val_operating_point['threshold'])
+            if args.fixed_threshold is not None:
+                threshold = float(args.fixed_threshold)
+                val_operating_point = {
+                    'threshold': threshold,
+                    'metrics': compute_binary_metrics(
+                        val_probs,
+                        y_val.reshape(-1, 1),
+                        threshold=threshold,
+                        ph_values=val_samples['ph_values'],
+                    ),
+                }
+            else:
+                val_operating_point = select_binary_operating_point(
+                    val_probs,
+                    y_val.reshape(-1, 1),
+                    metric=args.threshold_metric,
+                    num_steps=args.threshold_steps,
+                    min_pos=args.min_pred_pos,
+                    min_pos_rate=args.min_pred_pos_rate,
+                    ph_values=val_samples['ph_values'],
+                )
+                threshold = float(val_operating_point['threshold'])
 
         test_probs = model.predict_proba(X_te)[:, 1:2]
         val_sweep_thresholds = sorted(set([0.3, 0.4, 0.5, 0.6, 0.7, threshold]))
@@ -408,6 +433,7 @@ def main(args):
         'ph_values': [float(v) for v in PH_VALUES.tolist()],
         'ph_normalization': {'center': 7.0, 'scale': 2.0},
         'threshold': float(threshold),
+        'fixed_threshold': None if args.fixed_threshold is None else float(args.fixed_threshold),
         'operating_mode': args.operating_mode,
         'shortlist_k': int(args.shortlist_k),
         'report_topk': [int(k) for k in args.report_topk],
@@ -442,6 +468,8 @@ def main(args):
     )
     if args.operating_mode == 'topk':
         print(f"Selected shortlist size = {args.shortlist_k} (cutoff={threshold:.4f})")
+    elif args.fixed_threshold is not None:
+        print(f"Using fixed threshold from CV = {threshold:.4f}")
     else:
         print(f"Selected threshold ({args.threshold_metric}) = {threshold:.4f}")
     print(
@@ -487,6 +515,7 @@ if __name__ == '__main__':
     parser.add_argument("--operating_mode", type=str, default="topk", choices=["threshold", "topk"])
     parser.add_argument("--threshold_metric", type=str, default="precision",
                         choices=["mcc", "f1", "precision", "recall"])
+    parser.add_argument("--fixed_threshold", type=float, default=None)
     parser.add_argument("--shortlist_k", type=int, default=5)
     parser.add_argument("--report_topk", type=int, nargs="*", default=[3, 5, 10])
     parser.add_argument("--threshold_steps", type=int, default=200)

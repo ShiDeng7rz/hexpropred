@@ -24,6 +24,64 @@ def normalize_ph_values(ph_values, meta):
     return ((ph_values - center) / scale).astype(np.float32)
 
 
+def load_candidate_sequences(input_path, seq_col='Sequence', sheet_name=0, input_header_row=0, limit=None):
+    if not input_path:
+        raise ValueError("input_path 不能为空。")
+
+    ext = os.path.splitext(input_path)[1].lower()
+    frames = []
+    if ext in {'.xlsx', '.xls'}:
+        header_candidates = []
+        for candidate in [input_header_row, 1, 0]:
+            candidate = int(candidate)
+            if candidate not in header_candidates:
+                header_candidates.append(candidate)
+        for header_row in header_candidates:
+            try:
+                df = pd.read_excel(input_path, sheet_name=sheet_name, header=header_row)
+            except Exception:
+                continue
+            frames.append(df)
+            columns = {str(c).strip(): c for c in df.columns}
+            if seq_col in columns or '序列' in columns or 'Sequence' in columns:
+                break
+    elif ext == '.csv':
+        df = pd.read_csv(input_path)
+        frames.append(df)
+    elif ext in {'.txt', '.tsv'}:
+        sep = '\t' if ext == '.tsv' else r'\s+'
+        df = pd.read_csv(input_path, sep=sep, header=None, engine='python')
+        if df.shape[1] == 0:
+            raise ValueError(f"{input_path} 未读取到任何列。")
+        df.columns = [f'col_{i}' for i in range(df.shape[1])]
+        seq_col = 'col_0'
+        frames.append(df)
+    else:
+        raise ValueError(f"不支持的输入文件类型: {ext}")
+
+    if not frames:
+        raise ValueError(f"未能从 {input_path} 读取任何数据。")
+    df = frames[-1]
+    columns = {str(c).strip(): c for c in df.columns}
+    if seq_col not in columns:
+        if '序列' in columns:
+            seq_col = '序列'
+        elif 'Sequence' in columns:
+            seq_col = 'Sequence'
+        elif 'col_0' in columns:
+            seq_col = 'col_0'
+        else:
+            raise ValueError(f"未找到序列列: {seq_col}，也未找到 Sequence / 序列")
+
+    seqs = df[columns[seq_col]].astype(str).str.strip().tolist()
+    seqs = [s for s in seqs if s and s.lower() != 'nan']
+    if limit is not None and int(limit) > 0:
+        seqs = seqs[:int(limit)]
+    if not seqs:
+        raise ValueError(f"未从 {input_path} 解析到任何序列。")
+    return seqs
+
+
 def build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size, device):
     pooling_strategy = meta.get('args', {}).get('pooling_strategy', 'mean')
     base_features = get_sequence_features(
@@ -67,6 +125,30 @@ def build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size, dev
     )
 
 
+def build_prediction_rows(sequences, ph_values, probs, preds, mode='wide'):
+    rows = []
+    ph_values = np.asarray(ph_values, dtype=np.float32)
+    for i, seq in enumerate(sequences):
+        if mode == 'long':
+            for j, ph in enumerate(ph_values):
+                suffix = str(int(ph)) if float(ph).is_integer() else str(ph)
+                rows.append({
+                    'Sequence': seq,
+                    'pH': float(ph),
+                    'pH_col': f'pH={suffix}',
+                    'prob': float(probs[i, j]),
+                    'pred': int(preds[i, j]),
+                })
+        else:
+            row = {'Sequence': seq}
+            for j, ph in enumerate(ph_values):
+                suffix = str(int(ph)) if float(ph).is_integer() else str(ph)
+                row[f'pH={suffix}_prob'] = float(probs[i, j])
+                row[f'pH={suffix}_pred'] = int(preds[i, j])
+            rows.append(row)
+    return rows
+
+
 def main(args):
     print("Using device:", args.device)
     with open(os.path.join(args.out_dir, 'meta.json'), 'r', encoding='utf-8') as f:
@@ -79,9 +161,19 @@ def main(args):
     thresholds = np.load(os.path.join(args.out_dir, 'thresholds.npy'))
     threshold = float(thresholds.reshape(-1)[0]) if thresholds.size else float(meta.get('threshold', 0.5))
 
-    amino_acids = "ACDEFGHIKLMNPQRSTVWY"
-    seq_length = args.seq_length
-    sequences = [''.join(random.choice(amino_acids) for _ in range(seq_length)) for _ in range(args.num_sequences)]
+    if args.input_path:
+        sequences = load_candidate_sequences(
+            args.input_path,
+            seq_col=args.seq_col,
+            sheet_name=args.sheet_name,
+            input_header_row=args.input_header_row,
+            limit=args.limit,
+        )
+    else:
+        amino_acids = "ACDEFGHIKLMNPQRSTVWY"
+        seq_length = args.seq_length
+        sequences = [''.join(random.choice(amino_acids) for _ in range(seq_length)) for _ in range(args.num_sequences)]
+
     ph_values = meta.get('ph_values', [5, 6, 7, 8, 9])
 
     ds = build_prediction_dataset(sequences, ph_values, scaler, meta, batch_size=args.batch_size, device=args.device)
@@ -124,21 +216,10 @@ def main(args):
         probs = model.predict_proba(X)[:, 1].reshape(len(sequences), len(ph_values))
 
     preds = (probs >= threshold).astype(int)
-
-    rows = []
-    for i, seq in enumerate(sequences):
-        row = {'序列': seq}
-        keep = False
-        for j, ph in enumerate(ph_values):
-            suffix = str(int(ph)) if float(ph).is_integer() else str(ph)
-            row[f'pH={suffix}_prob'] = float(probs[i, j])
-            row[f'pH={suffix}_pred'] = int(preds[i, j])
-            if probs[i, j] >= args.prob_threshold:
-                keep = True
-        if keep:
-            rows.append(row)
-
+    rows = build_prediction_rows(sequences, ph_values, probs, preds, mode=args.output_format)
     df = pd.DataFrame(rows)
+    if args.output_format == 'long':
+        df.rename(columns={'Sequence': 'sequence'}, inplace=True)
     out_csv = os.path.join(args.out_dir, args.inference_csv)
     df.to_csv(out_csv, index=False, encoding='utf-8-sig')
     print("Saved predictions to", out_csv)
@@ -150,7 +231,13 @@ if __name__ == '__main__':
     parser.add_argument('--batch_size', type=int, default=64)
     parser.add_argument('--num_sequences', type=int, default=40000)
     parser.add_argument('--seq_length', type=int, default=6)
+    parser.add_argument('--input_path', default='')
+    parser.add_argument('--seq_col', default='Sequence')
+    parser.add_argument('--sheet_name', default=0)
+    parser.add_argument('--input_header_row', type=int, default=0)
+    parser.add_argument('--limit', type=int, default=0)
     parser.add_argument('--prob_threshold', type=float, default=0.8)
+    parser.add_argument('--output_format', default='wide', choices=['wide', 'long'])
     parser.add_argument('--inference_csv', default='conditional_predictions.csv')
     parser.add_argument('--device', default='auto')
     args = parser.parse_args()

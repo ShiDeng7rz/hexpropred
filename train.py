@@ -357,6 +357,7 @@ def train_model(
     operating_metric='precision',
     operating_mode='threshold',
     shortlist_k=5,
+    fixed_threshold=None,
     threshold_steps=200,
     min_pred_pos=1,
     min_pred_pos_rate=0.0,
@@ -406,15 +407,27 @@ def train_model(
                     ph_values=ph_values,
                 )
             else:
-                operating_point = select_binary_operating_point(
-                    val_probs,
-                    val_true,
-                    metric=operating_metric,
-                    num_steps=threshold_steps,
-                    min_pos=min_pred_pos,
-                    min_pos_rate=min_pred_pos_rate,
-                    ph_values=ph_values,
-                )
+                if fixed_threshold is not None:
+                    fixed_threshold = float(fixed_threshold)
+                    operating_point = {
+                        'threshold': fixed_threshold,
+                        'metrics': compute_binary_metrics(
+                            val_probs,
+                            val_true,
+                            threshold=fixed_threshold,
+                            ph_values=ph_values,
+                        ),
+                    }
+                else:
+                    operating_point = select_binary_operating_point(
+                        val_probs,
+                        val_true,
+                        metric=operating_metric,
+                        num_steps=threshold_steps,
+                        min_pos=min_pred_pos,
+                        min_pos_rate=min_pred_pos_rate,
+                        ph_values=ph_values,
+                    )
             metrics = operating_point['metrics']
             threshold = float(
                 operating_point.get('threshold', operating_point.get('score_cutoff', float('nan')))
@@ -424,6 +437,9 @@ def train_model(
                 if operating_mode == 'topk':
                     score = build_binary_selection_key(metrics, metric=selection_metric_lower, threshold=threshold)
                     score_name = f"val_top{int(shortlist_k)}_{selection_metric_lower}"
+                elif fixed_threshold is not None:
+                    score = build_binary_selection_key(metrics, metric=selection_metric_lower, threshold=threshold)
+                    score_name = f"val_{selection_metric_lower}@fixedT"
                 else:
                     score = operating_point['key']
                     score_name = f"val_{selection_metric_lower}@bestT"
