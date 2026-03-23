@@ -1,0 +1,112 @@
+{
+  "data_path": "/home/zfs01/liups/peptide/Summary_Seq_250+1000_all-metrics_20260319.xlsx",
+  "split_plan_path": "/home/zfs01/liups/peptide/output/wet250_splits/split_plan.json",
+  "holdout_size": 0.2,
+  "n_folds": 5,
+  "seed": 42,
+  "threshold_metric": "precision",
+  "model_selection_metric": "auprc",
+  "selected_thresholds": [
+    0.8793969849246231,
+    0.9195979899497487,
+    0.7638190954773869,
+    0.8844221105527639,
+    0.8492462311557789
+  ],
+  "threshold_summary": {
+    "n": 5,
+    "mean": 0.8592964824120604,
+    "std": 0.05270396221960562,
+    "min": 0.7638190954773869,
+    "q25": 0.8492462311557789,
+    "median": 0.8793969849246231,
+    "q75": 0.8844221105527639,
+    "max": 0.9195979899497487
+  },
+  "final_threshold": 0.8793969849246231,
+  "fold_rows": [
+    {
+      "fold": 0,
+      "threshold": 0.8793969849246231,
+      "val_precision": 0.7058823529411765,
+      "val_recall": 0.2727272727272727,
+      "val_f1": 0.39344262295081966,
+      "val_mcc": 0.35749617544837803,
+      "val_auprc": 0.4696581552278375,
+      "val_pred_pos": 17
+    },
+    {
+      "fold": 1,
+      "threshold": 0.9195979899497487,
+      "val_precision": 0.7647058823529411,
+      "val_recall": 0.2708333333333333,
+      "val_f1": 0.4,
+      "val_mcc": 0.3744574123488635,
+      "val_auprc": 0.598509022374633,
+      "val_pred_pos": 17
+    },
+    {
+      "fold": 2,
+      "threshold": 0.7638190954773869,
+      "val_precision": 0.5882352941176471,
+      "val_recall": 0.22727272727272727,
+      "val_f1": 0.32786885245901637,
+      "val_mcc": 0.27093535814852865,
+      "val_auprc": 0.48241220875974067,
+      "val_pred_pos": 17
+    },
+    {
+      "fold": 3,
+      "threshold": 0.8844221105527639,
+      "val_precision": 0.7058823529411765,
+      "val_recall": 0.2608695652173913,
+      "val_f1": 0.38095238095238093,
+      "val_mcc": 0.3446586919650362,
+      "val_auprc": 0.5303427006247561,
+      "val_pred_pos": 17
+    },
+    {
+      "fold": 4,
+      "threshold": 0.8492462311557789,
+      "val_precision": 0.8823529411764706,
+      "val_recall": 0.3409090909090909,
+      "val_f1": 0.4918032786885246,
+      "val_mcc": 0.4873374013981521,
+      "val_auprc": 0.7062675022281331,
+      "val_pred_pos": 17
+    }
+  ],
+  "args": {
+    "data_path": "Summary_Seq_250+1000_all-metrics_20260319.xlsx",
+    "split_plan_path": "output/wet250_splits/split_plan.json",
+    "out_dir": "output/wet250_two_stage",
+    "holdout_size": 0.2,
+    "n_folds": 5,
+    "seed": 42,
+    "device": "cuda",
+    "feature_cache": "outputseq_features_cache.npz",
+    "save_feature_cache": true,
+    "use_md_prior": false,
+    "md_prior_dir": "output/md_prior_v2",
+    "md_batch_size": 256,
+    "md_alpha": 0.1,
+    "pooling_strategy": "mean",
+    "batch_size": 16,
+    "epochs": 100,
+    "lr": 0.001,
+    "patience": 15,
+    "train_model": "deep",
+    "model_selection_metric": "auprc",
+    "threshold_metric": "precision",
+    "threshold_steps": 200,
+    "min_pred_pos": 8,
+    "min_pred_pos_rate": 0.08,
+    "candidate_input_path": "",
+    "candidate_seq_col": "Sequence",
+    "candidate_sheet_name": 0,
+    "candidate_input_header_row": 0,
+    "candidate_limit": 0,
+    "candidate_output_format": "wide",
+    "candidate_inference_csv": "conditional_predictions.csv"
+  }
+}

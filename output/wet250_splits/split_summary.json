@@ -1,0 +1,8 @@
+{
+  "data_path": "D:\\NJU\\github_code\\project1\\peptide\\Summary_Seq_250+1000_all-metrics_20260319.xlsx",
+  "num_sequences": 250,
+  "split_plan_path": "D:\\NJU\\github_code\\project1\\peptide\\output\\wet250_splits\\split_plan.json",
+  "holdout_size": 0.2,
+  "n_folds": 5,
+  "seed": 42
+}

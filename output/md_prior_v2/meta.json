@@ -1,0 +1,63 @@
+{
+  "task": "md_prior_pretrain",
+  "data_path": "/home/zfs01/liups/peptide/Summary_Seq_200+1000_all-metrics_20260311.xlsx",
+  "use_seq200": false,
+  "num_sequences": 1000,
+  "train_size": 900,
+  "val_size": 100,
+  "target_set": "focused_v2",
+  "target_description": "Focused dynamic/thermal stability targets for MD prior V2.",
+  "target_scaling": "robust",
+  "input_groups": [
+    "esm",
+    "manual"
+  ],
+  "input_dim": 1358,
+  "target_dim": 6,
+  "target_columns": [
+    "SASA_std",
+    "Rg_std",
+    "RMSF_median",
+    "RMSF_std",
+    "Tm_SASA(K)",
+    "Tm_SASA_std(K)"
+  ],
+  "target_weights": {
+    "SASA_std": 1.5,
+    "Rg_std": 1.2999999523162842,
+    "RMSF_median": 1.2999999523162842,
+    "RMSF_std": 1.100000023841858,
+    "Tm_SASA(K)": 1.0,
+    "Tm_SASA_std(K)": 0.8999999761581421
+  },
+  "encoder_hidden": 128,
+  "latent_dim": 32,
+  "head_hidden": 64,
+  "dropout": 0.3,
+  "pooling_strategy": "mean",
+  "best_val_metrics": {
+    "val_loss": 0.1865711659193039,
+    "mean_corr": 0.41648946736757503,
+    "num_corr_targets": 6,
+    "per_target_corr": {
+      "SASA_std": 0.4037155884622711,
+      "Rg_std": 0.4621557655250312,
+      "RMSF_median": 0.5275388789779963,
+      "RMSF_std": 0.3966846081361358,
+      "Tm_SASA(K)": 0.49181107066228447,
+      "Tm_SASA_std(K)": 0.21703089244173132
+    }
+  },
+  "args": {
+    "epochs": 120,
+    "lr": 0.001,
+    "patience": 20,
+    "seed": 42,
+    "train_batch_size": 64,
+    "eval_batch_size": 128,
+    "esm_alpha": 0.7,
+    "manual_alpha": 0.3,
+    "target_set": "focused_v2",
+    "target_scaling": "robust"
+  }
+}
